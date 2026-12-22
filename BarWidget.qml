@@ -109,7 +109,8 @@ BarWidget {
   }
 
   function stateColor(state) {
-    if (state === "RUNNING") return Commons.Color.accent
+    // Not the accent: in a red theme that looks the same as a failed job.
+    if (state === "RUNNING") return Commons.Color.popups.text
     if (state === "PENDING") return Commons.Color.warning
     if (state === "COMPLETED") return Qt.alpha(Commons.Color.popups.text, 0.6)
     return Commons.Color.urgent
@@ -504,6 +505,7 @@ BarWidget {
           anchors.verticalCenter: parent.verticalCenter
           color: Qt.alpha(Commons.Color.popups.text, 0.5)
           font.pixelSize: Style.font.bodySmall
+          visible: root.reachable && root.jobs.length + root.recent.length > 0
           text: strings.t("copyHint")
         }
         Button {

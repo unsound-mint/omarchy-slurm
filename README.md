@@ -2,6 +2,8 @@
 
 Your Slurm jobs in the Omarchy bar. The widget shows how many are running and pending, a click opens the list, and you get a notification when a job finishes or fails.
 
+![The job list open under the bar, with running, pending and finished jobs](preview.png)
+
 It runs `squeue` and `sacct` on the cluster over ssh, for your own user only. Nothing is installed on the cluster, and the widget never submits, changes or cancels a job.
 
 ## Install
