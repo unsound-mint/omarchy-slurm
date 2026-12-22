@@ -1,0 +1,19 @@
+{
+  "updated": "updated %1",
+  "never": "not updated yet",
+  "unreachable": "Cannot reach %1 over ssh",
+  "refresh": "Refresh",
+  "refreshing": "Refreshing…",
+  "empty": "No jobs in the queue",
+  "recent": "Recently finished",
+  "tooltip.unreachable": "%1: unreachable",
+  "tooltip.empty": "%1: no jobs in the queue",
+  "tooltip.counts": "%1: %2 running, %3 pending",
+  "copyHint": "Click a job to copy its id",
+  "finished.title": "%1: job finished",
+  "copied": "copied",
+  "failed.title": "%1: job failed",
+  "finished.many": "%1: %2 jobs ended, %3 failed",
+  "setup": "Set the cluster's ssh name in this widget's settings",
+  "offline": "Waiting for the network interface %1"
+}

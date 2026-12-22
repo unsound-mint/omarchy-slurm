@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "unsound-mint.slurm",
+  "name": "Slurm Jobs",
+  "version": "0.1.0",
+  "author": "unsound-mint",
+  "license": "MIT",
+  "description": "Your Slurm jobs in the bar, read over ssh, with a notification when one finishes or fails",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Slurm Jobs",
+    "description": "Running, pending and recently finished jobs on a Slurm cluster",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "host": "",
+      "label": "",
+      "networkInterface": "",
+      "refreshIntervalSec": 120,
+      "notifications": true
+    },
+    "schema": [
+      {
+        "key": "host",
+        "type": "string",
+        "label": "Cluster (ssh name or user@host)",
+        "defaultValue": ""
+      },
+      {
+        "key": "label",
+        "type": "string",
+        "label": "Name shown (optional)",
+        "defaultValue": ""
+      },
+      {
+        "key": "networkInterface",
+        "type": "string",
+        "label": "Only while this network interface is up, e.g. tun0 (optional)",
+        "defaultValue": ""
+      },
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Refresh interval (seconds)",
+        "defaultValue": 120,
+        "min": 30,
+        "max": 3600,
+        "step": 30
+      },
+      {
+        "key": "notifications",
+        "type": "boolean",
+        "label": "Notify when a job finishes or fails",
+        "defaultValue": true
+      }
+    ]
+  }
+}
