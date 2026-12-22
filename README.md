@@ -14,6 +14,10 @@ omarchy plugin add https://github.com/unsound-mint/omarchy-slurm.git --enable
 
 Then open the widget's settings and enter the cluster. `ssh <cluster> squeue --me` has to work without asking for a password, so set up a key and an entry in `~/.ssh/config` first.
 
+## Requirements
+
+On the laptop it uses `ssh`, `ip` and `wl-copy`, which come with Omarchy. On the cluster it needs `squeue`, and `sacct` for finished jobs and notifications.
+
 ## Settings
 
 | Setting | Meaning |
