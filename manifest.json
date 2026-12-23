@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "unsound-mint.slurm",
   "name": "Slurm Jobs",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "unsound-mint",
   "license": "MIT",
   "description": "Your Slurm jobs in the bar, read over ssh, with a notification when one finishes or fails",

@@ -16,6 +16,8 @@ BarWidget {
   implicitHeight: button.implicitHeight
 
   readonly property int maxJobs: 50
+  // Most the cluster may send per refresh, about 10000 jobs.
+  readonly property int maxBytes: 1048576
   // A name from ~/.ssh/config or user@host. Checked, since it becomes an ssh argument.
   readonly property string host: {
     var value = String(setting("host", "")).trim()
@@ -126,29 +128,21 @@ BarWidget {
 
   function refresh() {
     if (host === "" || !netUp || queryProc.running) return
-    gotOut = false
-    gotExit = false
     queryProc.running = true
     killTimer.restart()
   }
 
-  property bool gotOut: false
-  property bool gotExit: false
-  property string outText: ""
-  property int exitCodeSeen: -1
-
-  function finishQuery() {
-    if (!gotOut || !gotExit) return
+  // The remote command prints @@END last. Without it ssh or squeue failed, or the
+  // answer was stopped or cut at maxBytes.
+  function finishQuery(output) {
     killTimer.stop()
-    if (exitCodeSeen !== 0) {
+    var text = output.trim()
+    var marker = text.indexOf("@@SACCT")
+    if (marker < 0 || !text.endsWith("\n@@END")) {
       reachable = false
       return
     }
-    var text = outText.slice(0, 60000)
-    var marker = text.indexOf("@@SACCT")
-    var q = marker >= 0 ? text.slice(0, marker) : text
-    var r = marker >= 0 ? text.slice(marker + 7) : ""
-    applyResult(q, r)
+    applyResult(text.slice(0, marker), text.slice(marker + 7, -5))
   }
 
   function applyResult(queueText, recentText) {
@@ -272,19 +266,22 @@ BarWidget {
   }
 
   // Fixed argv, fixed remote command; nothing from remote output goes back
-  // into a command line. Exit 3 means squeue itself failed; sacct may be
+  // into a command line. If squeue fails nothing after it runs; sacct may be
   // missing and is allowed to fail.
+  // StdioCollector keeps everything it is sent, so head cuts the answer before it
+  // gets here. head is the process itself, not the end of a pipe, so stopping it
+  // leaves no shell behind, and timeout ends an ssh that outlives it.
   Process {
     id: queryProc
     command: [
+      "bash", "-c", "exec head -c \"$1\" < <(exec timeout 30 \"${@:2}\")", "slurm-query", String(root.maxBytes),
       "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6",
       "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "--", root.host,
-      "squeue --me -h -o '%i|%j|%T|%M|%l|%R|%P' || exit 3; echo @@SACCT; sacct -X -n -P -S now-3days -o JobID,JobName,State,Elapsed,End 2>/dev/null | tail -n 400; exit 0"
+      "squeue --me -h -o '%i|%j|%T|%M|%l|%R|%P' || exit 3; echo @@SACCT; sacct -X -n -P -S now-3days -o JobID,JobName,State,Elapsed,End 2>/dev/null | tail -n 400; echo @@END"
     ]
     stdout: StdioCollector {
-      onStreamFinished: { root.outText = String(text); root.gotOut = true; root.finishQuery() }
+      onStreamFinished: root.finishQuery(String(text))
     }
-    onExited: function(code, status) { root.exitCodeSeen = code; root.gotExit = true; root.finishQuery() }
   }
 
   Timer { id: killTimer; interval: 30000; onTriggered: queryProc.running = false }
