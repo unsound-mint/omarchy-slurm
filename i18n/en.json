@@ -14,6 +14,6 @@
   "copied": "copied",
   "failed.title": "%1: job failed",
   "finished.many": "%1: %2 jobs ended, %3 failed",
-  "setup": "Set the cluster's ssh name in this widget's settings",
+  "setup": "Set the cluster: omarchy bar set unsound-mint.slurm host <ssh name>",
   "offline": "Waiting for the network interface %1"
 }
