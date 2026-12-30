@@ -58,6 +58,15 @@ They come from `sacct`, so a job that ended while the laptop was asleep or offli
 
 The icon is dimmed while there is no answer. Run `ssh -o BatchMode=yes <cluster> squeue --me`, which connects the way the widget does, and fix what it reports. The usual causes are a key that needs a passphrase, a host that ssh does not know yet, and a VPN that is down.
 
+## Update
+
+```bash
+omarchy plugin update unsound-mint.slurm
+omarchy restart shell
+```
+
+On Omarchy 4.6.3 the bar keeps running the old version until the shell restarts.
+
 ## Remove
 
 ```bash
