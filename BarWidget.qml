@@ -25,7 +25,8 @@ BarWidget {
   }
   readonly property string label: clean(setting("label", ""), 24) || host || "Slurm"
   readonly property string networkInterface: String(setting("networkInterface", "")).trim()
-  readonly property bool notifications: setting("notifications", true) !== false
+  // `omarchy bar set` stores plain values as strings, so "false" also means off.
+  readonly property bool notifications: String(setting("notifications", true)) !== "false"
   readonly property int refreshIntervalSec: Math.max(30, Math.min(3600, parseInt(String(setting("refreshIntervalSec", 120)), 10) || 120))
 
   property bool popupOpen: false
@@ -40,10 +41,14 @@ BarWidget {
   property string jobsRaw: ""
   property string recentRaw: ""
 
-  readonly property var jobs: parseQueue(jobsRaw)
+  readonly property var queue: parseQueue(jobsRaw)
+  // squeue lists pending jobs first. Running ones go first here, so that a long queue
+  // does not push them off the list.
+  readonly property var jobs: queue.filter(function(j) { return j.state !== "PENDING" })
+    .concat(queue.filter(function(j) { return j.state === "PENDING" })).slice(0, maxJobs)
   readonly property var recent: parseFinished(recentRaw).slice(0, 5)
-  readonly property int runningCount: jobs.filter(function(j) { return j.state === "RUNNING" }).length
-  readonly property int pendingCount: jobs.filter(function(j) { return j.state === "PENDING" }).length
+  readonly property int runningCount: queue.filter(function(j) { return j.state === "RUNNING" }).length
+  readonly property int pendingCount: queue.filter(function(j) { return j.state === "PENDING" }).length
   readonly property bool busy: queryProc.running
 
   property string copiedId: ""
@@ -64,7 +69,7 @@ BarWidget {
   }
 
   function lines(text) {
-    return String(text).slice(0, 40000).split(/\r?\n|\\n/)
+    return String(text).split(/\r?\n|\\n/)
   }
 
   function validId(id) { return /^[0-9A-Za-z_.\[\]%,+-]{1,24}$/.test(id) }
@@ -72,7 +77,7 @@ BarWidget {
   function parseQueue(text) {
     var out = []
     var all = lines(text)
-    for (var i = 0; i < all.length && out.length < maxJobs; i++) {
+    for (var i = 0; i < all.length; i++) {
       var p = all[i].split("|")
       var n = p.length
       if (n < 7) continue
@@ -96,7 +101,7 @@ BarWidget {
   function parseFinished(text) {
     var out = []
     var all = lines(text)
-    for (var i = 0; i < all.length && i < 400; i++) {
+    for (var i = 0; i < all.length; i++) {
       var p = all[i].split("|")
       var n = p.length
       if (n < 5) continue
@@ -146,8 +151,9 @@ BarWidget {
   }
 
   function applyResult(queueText, recentText) {
-    // sacct may fail while squeue works: an empty answer must not wipe the memory.
-    if (reportedLoaded && recentText.trim() !== "") {
+    // sacct may fail while squeue works, and that must not wipe the memory. @@OK tells a
+    // failure from a user with no recent jobs, whose next one has to be reported.
+    if (reportedLoaded && recentText.trim().endsWith("@@OK")) {
       var finished = parseFinished(recentText)
       if (reported && notifications) announce(finished.filter(function(job) { return !root.reported[job.id] }))
       var ids = {}
@@ -267,7 +273,7 @@ BarWidget {
 
   // Fixed argv, fixed remote command; nothing from remote output goes back
   // into a command line. If squeue fails nothing after it runs; sacct may be
-  // missing and is allowed to fail.
+  // missing and is allowed to fail. sh runs it, whatever the login shell there is.
   // StdioCollector keeps everything it is sent, so head cuts the answer before it
   // gets here. head is the process itself, not the end of a pipe, so stopping it
   // leaves no shell behind, and timeout ends an ssh that outlives it.
@@ -277,7 +283,7 @@ BarWidget {
       "bash", "-c", "exec head -c \"$1\" < <(exec timeout 30 \"${@:2}\")", "slurm-query", String(root.maxBytes),
       "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6",
       "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "--", root.host,
-      "squeue --me -h -o '%i|%j|%T|%M|%l|%R|%P' || exit 3; echo @@SACCT; sacct -X -n -P -S now-3days -o JobID,JobName,State,Elapsed,End 2>/dev/null | tail -n 400; echo @@END"
+      "sh -c 'squeue --me -h -o \"%i|%j|%T|%M|%l|%R|%P\" || exit 3; echo @@SACCT; { sacct -X -n -P -S now-3days -o JobID,JobName,State,Elapsed,End 2>/dev/null && echo @@OK; } | tail -n 401; echo @@END'"
     ]
     stdout: StdioCollector {
       onStreamFinished: root.finishQuery(String(text))
@@ -425,93 +431,104 @@ BarWidget {
     contentWidth: popup.fittedContentWidth(Style.space(340))
     contentHeight: popup.fittedContentHeight(column.implicitHeight)
 
-    Column {
-      id: column
-      width: parent.width
-      spacing: Style.space(8)
+    // A long queue does not fit on the screen.
+    Flickable {
+      anchors.fill: parent
+      // Room for the button's border, which clip would cut.
+      anchors.rightMargin: -2
+      contentHeight: column.implicitHeight
+      boundsBehavior: Flickable.StopAtBounds
+      interactive: contentHeight > height
+      clip: true
 
-      Item {
-        width: parent.width
-        height: titleLabel.implicitHeight
-        Label {
-          id: titleLabel
-          text: root.label
-          font.pixelSize: Style.font.subtitle
-          font.bold: true
+      Column {
+        id: column
+        width: parent.width - 2
+        spacing: Style.space(8)
+
+        Item {
+          width: parent.width
+          height: titleLabel.implicitHeight
+          Label {
+            id: titleLabel
+            text: root.label
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
+          }
+          Label {
+            anchors.right: parent.right
+            anchors.baseline: titleLabel.baseline
+            color: Qt.alpha(Commons.Color.popups.text, 0.6)
+            font.pixelSize: Style.font.bodySmall
+            text: root.updatedText()
+          }
         }
+
         Label {
-          anchors.right: parent.right
-          anchors.baseline: titleLabel.baseline
+          visible: !root.reachable
+          width: parent.width
+          elide: Text.ElideNone
+          wrapMode: Text.WordWrap
+          color: Commons.Color.warning
+          text: root.host === "" ? strings.t("setup")
+            : !root.netUp ? strings.t("offline").arg(root.networkInterface) : strings.t("unreachable").arg(root.host)
+        }
+
+        Label {
+          visible: root.reachable && root.jobs.length === 0
+          width: parent.width
+          color: Qt.alpha(Commons.Color.popups.text, 0.6)
+          text: strings.t("empty")
+        }
+
+        Column {
+          visible: root.reachable && root.jobs.length > 0
+          width: parent.width
+          Repeater {
+            model: root.reachable ? root.jobs : []
+            delegate: JobRow { job: modelData }
+          }
+        }
+
+        Label {
+          visible: root.reachable && root.recent.length > 0
+          width: parent.width
+          topPadding: Style.space(4)
           color: Qt.alpha(Commons.Color.popups.text, 0.6)
           font.pixelSize: Style.font.bodySmall
-          text: root.updatedText()
+          text: strings.t("recent")
         }
-      }
 
-      Label {
-        visible: !root.reachable
-        width: parent.width
-        elide: Text.ElideNone
-        wrapMode: Text.WordWrap
-        color: Commons.Color.warning
-        text: root.host === "" ? strings.t("setup")
-          : !root.netUp ? strings.t("offline").arg(root.networkInterface) : strings.t("unreachable").arg(root.host)
-      }
-
-      Label {
-        visible: root.reachable && root.jobs.length === 0
-        width: parent.width
-        color: Qt.alpha(Commons.Color.popups.text, 0.6)
-        text: strings.t("empty")
-      }
-
-      Column {
-        visible: root.reachable && root.jobs.length > 0
-        width: parent.width
-        Repeater {
-          model: root.reachable ? root.jobs : []
-          delegate: JobRow { job: modelData }
+        Column {
+          visible: root.reachable && root.recent.length > 0
+          width: parent.width
+          Repeater {
+            model: root.reachable ? root.recent : []
+            delegate: JobRow { job: modelData; finished: true }
+          }
         }
-      }
 
-      Label {
-        visible: root.reachable && root.recent.length > 0
-        width: parent.width
-        topPadding: Style.space(4)
-        color: Qt.alpha(Commons.Color.popups.text, 0.6)
-        font.pixelSize: Style.font.bodySmall
-        text: strings.t("recent")
-      }
-
-      Column {
-        visible: root.reachable && root.recent.length > 0
-        width: parent.width
-        Repeater {
-          model: root.reachable ? root.recent : []
-          delegate: JobRow { job: modelData; finished: true }
-        }
-      }
-
-      Item {
-        width: parent.width
-        height: refreshButton.implicitHeight
-        Label {
-          anchors.left: parent.left
-          anchors.right: refreshButton.left
-          anchors.rightMargin: Style.space(8)
-          anchors.verticalCenter: parent.verticalCenter
-          color: Qt.alpha(Commons.Color.popups.text, 0.5)
-          font.pixelSize: Style.font.bodySmall
-          visible: root.reachable && root.jobs.length + root.recent.length > 0
-          text: strings.t("copyHint")
-        }
-        Button {
-          id: refreshButton
-          anchors.right: parent.right
-          bordered: true
-          enabled: root.host !== "" && root.netUp && !root.busy
-          text: root.busy ? strings.t("refreshing") : strings.t("refresh")
-          onClicked: root.refresh()
+        Item {
+          width: parent.width
+          height: refreshButton.implicitHeight
+          Label {
+            anchors.left: parent.left
+            anchors.right: refreshButton.left
+            anchors.rightMargin: Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            color: Qt.alpha(Commons.Color.popups.text, 0.5)
+            font.pixelSize: Style.font.bodySmall
+            visible: root.reachable && root.jobs.length + root.recent.length > 0
+            text: strings.t("copyHint")
+          }
+          Button {
+            id: refreshButton
+            anchors.right: parent.right
+            bordered: true
+            enabled: root.host !== "" && root.netUp && !root.busy
+            text: root.busy ? strings.t("refreshing") : strings.t("refresh")
+            onClicked: root.refresh()
+          }
         }
       }
     }
