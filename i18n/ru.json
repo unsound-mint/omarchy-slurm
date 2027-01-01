@@ -15,5 +15,11 @@
   "failed.title": "%1: ошибка в задаче",
   "finished.many": "%1: завершено задач: %2, с ошибкой: %3",
   "setup": "Укажите кластер: omarchy bar set unsound-mint.slurm host <имя в ssh>",
-  "offline": "Ожидание сетевого интерфейса %1"
+  "offline": "Ожидание сетевого интерфейса %1",
+  "connecting": "Подключение к %1…",
+  "unreachable.check": "Чтобы узнать причину: ssh -o BatchMode=yes %1 squeue --me",
+  "recent.empty": "За последние 3 дня задачи не завершались",
+  "history.failed": "Завершённые задачи недоступны: ошибка sacct.",
+  "history.paused": "Уведомления придут, когда он заработает.",
+  "history.check": "Чтобы узнать причину: ssh %1 sacct -X"
 }
