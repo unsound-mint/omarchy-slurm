@@ -31,10 +31,18 @@ BarWidget {
 
   property bool popupOpen: false
   property bool netUp: false
-  // Whether the last query succeeded. Cleared when the network interface goes away.
+  // The queue and the finished jobs come from two Slurm services that fail separately,
+  // so each has its own state and the time of its last good answer.
+  // reachable: the last query returned the queue. queryFailed: it did not. Neither is
+  // set before the first answer or while the network interface is missing.
   property bool reachable: false
-  property bool firstDone: false
+  property bool queryFailed: false
   property double updatedMs: 0
+  // The last answer had the queue, but sacct failed. recentRaw keeps its last good answer.
+  property bool historyFailed: false
+  property double historyMs: 0
+  property string queriedHost: ""
+  property double nowMs: Date.now()
 
   // Raw `squeue` / `sacct` output. Tests set these with --set; "\n" written
   // literally in a --set value is read as a line break.
@@ -52,8 +60,9 @@ BarWidget {
   readonly property bool busy: queryProc.running
 
   property string copiedId: ""
-  // Ids of the finished jobs already reported, kept across restarts. null until loaded
-  // or when there is no file yet: then the first answer is only remembered.
+  // Finished jobs already reported, as id: end time, kept across restarts. Files from
+  // 0.1.2 and older have true for the time. null until loaded or when there is no file
+  // yet: then the first answer is only remembered.
   property var reported: null
   property bool reportedLoaded: false
   property var notifyQueue: []
@@ -123,51 +132,94 @@ BarWidget {
     return Commons.Color.urgent
   }
 
-  function updatedText() {
-    if (updatedMs <= 0) return strings.t("never")
-    var d = new Date(updatedMs)
-    return strings.t("updated").arg(d.toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), "HH:mm"))
+  // With the date unless it is today: an old answer can stay on screen for days.
+  function timeText(ms) {
+    var d = new Date(ms)
+    var format = d.toDateString() === new Date(nowMs).toDateString() ? "HH:mm" : "d MMM HH:mm"
+    return d.toLocaleString(Qt.locale(Commons.I18n.formatLocale), format)
+  }
+
+  function statusText() {
+    if (host === "") return strings.t("setup")
+    if (!netUp) return strings.t("offline").arg(networkInterface)
+    if (!queryFailed) return strings.t("connecting").arg(label)
+    return strings.t("unreachable").arg(host) + "\n" + strings.t("unreachable.check").arg(host)
+  }
+
+  function historyText() {
+    if (!historyFailed) return strings.t("recent.empty")
+    return strings.t("history.failed") + (notifications ? " " + strings.t("history.paused") : "")
+      + "\n" + strings.t("history.check").arg(host)
+  }
+
+  function tooltip() {
+    if (host === "") return strings.t("setup")
+    if (!reachable) return strings.t(netUp && !queryFailed ? "connecting" : "tooltip.unreachable").arg(label)
+    var text = jobs.length === 0 ? strings.t("tooltip.empty").arg(label)
+      : strings.t("tooltip.counts").arg(label).arg(runningCount).arg(pendingCount)
+    return historyFailed ? text + "\n" + strings.t("history.failed") : text
   }
 
   // ---- refresh ----
 
   function refresh() {
     if (host === "" || !netUp || queryProc.running) return
+    queriedHost = host
     queryProc.running = true
     killTimer.restart()
   }
 
-  // The remote command prints @@END last. Without it ssh or squeue failed, or the
-  // answer was stopped or cut at maxBytes.
+  // The remote command prints @@SACCT once squeue has succeeded, so without that line
+  // ssh or squeue failed, or the queue was cut at maxBytes. @@OK and @@END follow only
+  // when sacct succeeded and its whole answer arrived.
   function finishQuery(output) {
     killTimer.stop()
-    var text = output.trim()
-    var marker = text.indexOf("@@SACCT")
-    if (marker < 0 || !text.endsWith("\n@@END")) {
+    // A query stopped because the host or the network changed says nothing about now.
+    if (!netUp || queriedHost !== host) return
+    nowMs = Date.now()
+    var all = output.trim().split(/\r?\n/)
+    var marker = all.indexOf("@@SACCT")
+    if (marker < 0) {
       reachable = false
+      queryFailed = true
       return
     }
-    applyResult(text.slice(0, marker), text.slice(marker + 7, -5))
+    var complete = all.length >= marker + 3 && all[all.length - 1] === "@@END" && all[all.length - 2] === "@@OK"
+    applyResult(all.slice(0, marker).join("\n"), complete ? all.slice(marker + 1, -2).join("\n") : null)
   }
 
+  // recentText is null when sacct failed. That leaves the last finished jobs and the
+  // memory of reported ones alone. An empty text is a user with no recent jobs, whose
+  // next one has to be reported.
   function applyResult(queueText, recentText) {
-    // sacct may fail while squeue works, and that must not wipe the memory. @@OK tells a
-    // failure from a user with no recent jobs, whose next one has to be reported.
-    if (reportedLoaded && recentText.trim().endsWith("@@OK")) {
-      var finished = parseFinished(recentText)
-      if (reported && notifications) announce(finished.filter(function(job) { return !root.reported[job.id] }))
-      var ids = {}
-      for (var i = 0; i < finished.length; i++) ids[finished[i].id] = true
-      if (JSON.stringify(ids) !== JSON.stringify(reported)) {
-        reported = ids
-        reportedFile.setText(JSON.stringify(ids) + "\n")
-      }
-    }
     jobsRaw = queueText
-    recentRaw = recentText
     reachable = true
-    firstDone = true
-    updatedMs = Date.now()
+    queryFailed = false
+    updatedMs = nowMs
+    historyFailed = recentText === null
+    if (historyFailed) return
+    recentRaw = recentText
+    historyMs = nowMs
+    if (reportedLoaded) remember(parseFinished(recentText))
+  }
+
+  function remember(finished) {
+    // A requeued job ends again under the same id, at another time.
+    if (reported && notifications) announce(finished.filter(function(job) {
+      var end = root.reported[job.id]
+      return end !== true && end !== job.end
+    }))
+    // Jobs missing from this answer stay for a week, over twice what sacct is asked for.
+    // Accounting that comes back with a partial list would otherwise have the rest
+    // reported a second time.
+    var ends = {}
+    for (var id in reported)
+      if (Date.parse(reported[id]) > nowMs - 7 * 86400000) ends[id] = reported[id]
+    for (var i = 0; i < finished.length; i++) ends[finished[i].id] = finished[i].end
+    if (JSON.stringify(ends) !== JSON.stringify(reported)) {
+      reported = ends
+      reportedFile.setText(JSON.stringify(ends) + "\n")
+    }
   }
 
   // Reads from the cluster's own records, so short jobs and jobs that ended while the
@@ -219,7 +271,7 @@ BarWidget {
     copiedTimer.restart()
   }
 
-  onPopupOpenChanged: if (popupOpen) refresh()
+  onPopupOpenChanged: if (popupOpen) { nowMs = Date.now(); refresh() }
 
   onNetUpChanged: {
     if (netUp) settleTimer.restart()
@@ -228,12 +280,24 @@ BarWidget {
       killTimer.stop()
       if (queryProc.running) queryProc.running = false
       reachable = false
+      queryFailed = false
     }
   }
 
   Component.onCompleted: checkNet()
   onNetworkInterfaceChanged: checkNet()
-  onHostChanged: { reachable = false; jobsRaw = ""; recentRaw = ""; reported = null; if (netUp) settleTimer.restart() }
+  onHostChanged: {
+    queryProc.running = false
+    reachable = false
+    queryFailed = false
+    historyFailed = false
+    updatedMs = 0
+    historyMs = 0
+    jobsRaw = ""
+    recentRaw = ""
+    reported = null
+    if (netUp) settleTimer.restart()
+  }
 
   function checkNet() {
     if (netProc.running) { netPending = true; return }
@@ -273,7 +337,8 @@ BarWidget {
 
   // Fixed argv, fixed remote command; nothing from remote output goes back
   // into a command line. If squeue fails nothing after it runs; sacct may be
-  // missing and is allowed to fail. sh runs it, whatever the login shell there is.
+  // missing and is allowed to fail, and gets 10 seconds so that a hanging database
+  // does not hold up the queue. sh runs it, whatever the login shell there is.
   // StdioCollector keeps everything it is sent, so head cuts the answer before it
   // gets here. head is the process itself, not the end of a pipe, so stopping it
   // leaves no shell behind, and timeout ends an ssh that outlives it.
@@ -283,7 +348,7 @@ BarWidget {
       "bash", "-c", "exec head -c \"$1\" < <(exec timeout 30 \"${@:2}\")", "slurm-query", String(root.maxBytes),
       "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6",
       "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "--", root.host,
-      "sh -c 'squeue --me -h -o \"%i|%j|%T|%M|%l|%R|%P\" || exit 3; echo @@SACCT; { sacct -X -n -P -S now-3days -o JobID,JobName,State,Elapsed,End 2>/dev/null && echo @@OK; } | tail -n 401; echo @@END'"
+      "sh -c 'squeue --me -h -o \"%i|%j|%T|%M|%l|%R|%P\" || exit 3; echo @@SACCT; { timeout 10 sacct -X -n -P -S now-3days -o JobID,JobName,State,Elapsed,End 2>/dev/null && echo @@OK; } | tail -n 401; echo @@END'"
     ]
     stdout: StdioCollector {
       onStreamFinished: root.finishQuery(String(text))
@@ -312,9 +377,7 @@ BarWidget {
       ? " " + Commons.I18n.formatNumber(root.runningCount) + (root.pendingCount > 0 ? "▸" + Commons.I18n.formatNumber(root.pendingCount) : "")
       : "")
     dimmed: !root.reachable
-    tooltipText: root.host === "" ? strings.t("setup") : !root.reachable ? strings.t("tooltip.unreachable").arg(root.label)
-      : root.jobs.length === 0 ? strings.t("tooltip.empty").arg(root.label)
-      : strings.t("tooltip.counts").arg(root.label).arg(root.runningCount).arg(root.pendingCount)
+    tooltipText: root.tooltip()
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) root.refresh()
       else root.popupOpen = !root.popupOpen
@@ -460,7 +523,7 @@ BarWidget {
             anchors.baseline: titleLabel.baseline
             color: Qt.alpha(Commons.Color.popups.text, 0.6)
             font.pixelSize: Style.font.bodySmall
-            text: root.updatedText()
+            text: root.updatedMs > 0 ? strings.t("updated").arg(root.timeText(root.updatedMs)) : strings.t("never")
           }
         }
 
@@ -470,8 +533,7 @@ BarWidget {
           elide: Text.ElideNone
           wrapMode: Text.WordWrap
           color: Commons.Color.warning
-          text: root.host === "" ? strings.t("setup")
-            : !root.netUp ? strings.t("offline").arg(root.networkInterface) : strings.t("unreachable").arg(root.host)
+          text: root.statusText()
         }
 
         Label {
@@ -490,20 +552,43 @@ BarWidget {
           }
         }
 
-        Label {
-          visible: root.reachable && root.recent.length > 0
+        // Finished jobs do not change, so the last known ones stay on screen with their
+        // time when sacct or the whole cluster stops answering. The queue does not.
+        Item {
+          visible: root.reachable || root.recent.length > 0
           width: parent.width
-          topPadding: Style.space(4)
-          color: Qt.alpha(Commons.Color.popups.text, 0.6)
-          font.pixelSize: Style.font.bodySmall
-          text: strings.t("recent")
+          height: recentLabel.implicitHeight
+          Label {
+            id: recentLabel
+            topPadding: Style.space(4)
+            color: Qt.alpha(Commons.Color.popups.text, 0.6)
+            font.pixelSize: Style.font.bodySmall
+            text: strings.t("recent")
+          }
+          Label {
+            visible: root.historyMs > 0 && (root.historyFailed || !root.reachable)
+            anchors.right: parent.right
+            anchors.baseline: recentLabel.baseline
+            color: Qt.alpha(Commons.Color.popups.text, 0.6)
+            font.pixelSize: Style.font.bodySmall
+            text: strings.t("updated").arg(root.timeText(root.historyMs))
+          }
+        }
+
+        Label {
+          visible: root.reachable && (root.historyFailed || root.recent.length === 0)
+          width: parent.width
+          elide: Text.ElideNone
+          wrapMode: Text.WordWrap
+          color: root.historyFailed ? Commons.Color.warning : Qt.alpha(Commons.Color.popups.text, 0.6)
+          text: root.historyText()
         }
 
         Column {
-          visible: root.reachable && root.recent.length > 0
+          visible: root.recent.length > 0
           width: parent.width
           Repeater {
-            model: root.reachable ? root.recent : []
+            model: root.recent
             delegate: JobRow { job: modelData; finished: true }
           }
         }
@@ -518,7 +603,7 @@ BarWidget {
             anchors.verticalCenter: parent.verticalCenter
             color: Qt.alpha(Commons.Color.popups.text, 0.5)
             font.pixelSize: Style.font.bodySmall
-            visible: root.reachable && root.jobs.length + root.recent.length > 0
+            visible: root.recent.length > 0 || root.reachable && root.jobs.length > 0
             text: strings.t("copyHint")
           }
           Button {

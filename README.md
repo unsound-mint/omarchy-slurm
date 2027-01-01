@@ -54,9 +54,15 @@ omarchy bar set unsound-mint.slurm notifications false
 
 They come from `sacct`, so a job that ended while the laptop was asleep or offline is still reported afterwards, up to three days back. Cancelled jobs are not reported. When more than three jobs ended since the last refresh, you get one summary. The cluster needs Slurm accounting for this; without it the job list still works.
 
+## If it says sacct failed
+
+The queue is current, but the cluster's accounting did not answer, so the widget does not know which jobs have finished since. It keeps the last finished jobs it read, with the time it read them, and sends no notifications. Once `sacct` works again you are told about the jobs that ended in between, up to three days back, and not about older ones a second time.
+
+Run `ssh <cluster> sacct -X` to see the reason. A refused connection to the database is for the cluster's admins. "Slurm accounting storage is disabled" means the cluster keeps no job history, and the message stays.
+
 ## If it says it cannot reach the cluster
 
-The icon is dimmed while there is no answer. Run `ssh -o BatchMode=yes <cluster> squeue --me`, which connects the way the widget does, and fix what it reports. The usual causes are a key that needs a passphrase, a host that ssh does not know yet, and a VPN that is down.
+The icon is dimmed while there is no answer. Finished jobs stay in the list with the time they were read, and the queue is hidden because it may have changed. Run `ssh -o BatchMode=yes <cluster> squeue --me`, which connects the way the widget does, and fix what it reports. The usual causes are a key that needs a passphrase, a host that ssh does not know yet, and a VPN that is down.
 
 ## Update
 
@@ -74,6 +80,10 @@ omarchy plugin remove unsound-mint.slurm
 ```
 
 It leaves one small file per cluster in `~/.local/state/omarchy/`, named `slurm-reported-<host>.json`.
+
+## Tests
+
+`tests/run.sh` needs Qt 6's `qmltestrunner`, and no cluster or Omarchy.
 
 ## License
 

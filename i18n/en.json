@@ -15,5 +15,11 @@
   "failed.title": "%1: job failed",
   "finished.many": "%1: %2 jobs ended, %3 failed",
   "setup": "Set the cluster: omarchy bar set unsound-mint.slurm host <ssh name>",
-  "offline": "Waiting for the network interface %1"
+  "offline": "Waiting for the network interface %1",
+  "connecting": "Connecting to %1…",
+  "unreachable.check": "To see why, run: ssh -o BatchMode=yes %1 squeue --me",
+  "recent.empty": "No jobs finished in the last 3 days",
+  "history.failed": "Cannot read finished jobs: sacct failed.",
+  "history.paused": "Notifications wait until it works again.",
+  "history.check": "To see why, run: ssh %1 sacct -X"
 }
